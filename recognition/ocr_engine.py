@@ -21,8 +21,8 @@ import numpy as np
 
 from config import Config
 from records import OCRObservation
-from recognition.preprocessing import build_variants, correct_perspective, ensure_bgr
-from recognition.text_processor import TextFragment, merge_fragments, normalize_text
+from recognition.preprocessing import build_variants, ensure_bgr
+from recognition.text_processor import TextFragment, is_indian_format, merge_fragments, normalize_text
 
 logger = logging.getLogger(__name__)
 
@@ -267,7 +267,7 @@ class OCRRunner:
                     self.error_counts[eng.name] = self.error_counts.get(eng.name, 0) + 1
                     logger.warning("OCR error (%s, %s, frame %d): %s", eng.name, vname, frame_index, exc)
                     continue
-                norm = normalize_text(raw)
+                norm = normalize_text(raw, allow_slot_correction=self._cfg.ocr.enable_slot_normalization)
                 if not norm:
                     continue
                 obs.append(OCRObservation(frame_index, timestamp_s, eng.name, vname,
@@ -276,20 +276,23 @@ class OCRRunner:
 
     def read_plate(self, crop: np.ndarray, frame_index: int, timestamp_s: float,
                    det_conf: float) -> List[OCRObservation]:
-        """Run OCR once on one corrected, enlarged, sharpened and contrast-enhanced crop."""
+        """Run OCR on the original crop (when multiple variants are configured) and primary/fallback variants."""
         o = self._cfg.ocr
-        warped = correct_perspective(crop)
-        clear_crop = warped if warped is not None else crop
         pre = dict(min_height=o.min_resize_height, max_width=o.max_resize_width)
+        primary_imgs: Dict[str, np.ndarray] = {}
+        if len(o.primary_variants) > 1 or o.fallback_variants:
+            primary_imgs["original"] = crop
+        primary_imgs.update(build_variants(crop, o.primary_variants, **pre))
+        obs = self._run_variants(primary_imgs, frame_index, timestamp_s, det_conf)
 
-        from recognition.preprocessing import apply_clahe, ensure_bgr, resize_for_ocr, sharpen, to_gray
-
-        enlarged = resize_for_ocr(clear_crop, **pre)
-        channels = cv2.split(enlarged)
-        enhanced = [sharpen(apply_clahe(channel)) for channel in channels]
-        final_crop = cv2.merge(enhanced)
-        return self._run_variants({"best_clear_frame": final_crop},
-                                  frame_index, timestamp_s, det_conf)
+        has_strong_valid = any(
+            ob.ocr_confidence >= o.fallback_trigger_confidence and is_indian_format(ob.normalized_text)
+            for ob in obs
+        )
+        if not has_strong_valid and o.fallback_variants:
+            fallback_imgs = build_variants(crop, o.fallback_variants, **pre)
+            obs.extend(self._run_variants(fallback_imgs, frame_index, timestamp_s, det_conf))
+        return obs
 
     def close(self) -> None:
         for eng in self._engines:

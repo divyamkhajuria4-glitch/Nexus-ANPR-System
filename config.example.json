@@ -31,23 +31,24 @@
   },
   "ocr": {
     "engines": [
-      "easyocr",
-      "tesseract"
+      "easyocr"
     ],
     "languages": [
       "en"
     ],
     "allowlist": "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
     "allow_model_download": false,
+    "enable_slot_normalization": false,
     "easyocr_model_dir": null,
     "easyocr_use_gpu": false,
     "primary_variants": [
       "color",
-      "clahe"
+      "clahe",
+      "bilateral"
     ],
     "fallback_variants": [
+      "gray",
       "sharpen",
-      "bilateral",
       "otsu",
       "adaptive",
       "perspective"
@@ -62,7 +63,7 @@
     "min_text_length": 4,
     "max_text_length": 12,
     "min_vote_confidence": 0.6,
-    "min_support_frames": 1,
+    "min_support_frames": 3,
     "min_weight_share": 0.6,
     "min_margin_share": 0.25
   },

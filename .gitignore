@@ -1,8 +1,12 @@
 .venv/
+venv/
+env/
 __pycache__/
 *.pyc
 .pytest_cache/
 logs/*.log*
+*.log
+!logs/.gitkeep
 output/*
 !output/.gitkeep
 input/*
@@ -10,6 +14,13 @@ input/*
 models/weights/*
 !models/weights/.gitkeep
 .DS_Store
+
+# Secrets & environment files
+.env
+.env.*
+!.env.example
+*.pem
+*.key
 
 # GitHub upload exclusions
 *.zip
@@ -21,6 +32,3 @@ models/weights/*
 *.avi
 *.mov
 *.mkv
-
-# macOS
-.DS_Store

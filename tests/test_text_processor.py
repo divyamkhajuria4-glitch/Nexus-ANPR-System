@@ -49,19 +49,44 @@ class MergeTests(unittest.TestCase):
 
 
 class CorrectionTests(unittest.TestCase):
-    def test_only_standard_plate_slots_are_corrected(self):
+    def test_default_normalization_never_substitutes_confusable_characters(self):
+        cases = (
+            ("MH12AB1234", "MH12AB1234"),
+            ("MH12A81234", "MH12A81234"),
+            ("KAO3NU7762", "KAO3NU7762"),
+            ("MH121B1234", "MH121B1234"),
+            ("mh-12 a8.1234", "MH12A81234"),
+            ("RNO KA03NU7762", "KA03NU7762"),
+            ("NOL KA03NU7762", "KA03NU7762"),
+            ("NO KA03NU7762", "KA03NU7762"),
+            ("IND KA03NU7762", "KA03NU7762"),
+            # Multiple valid Indian plates in one read must NOT guess
+            ("KA03NU7762 MH12AB1234", "KA03NU7762MH12AB1234"),
+        )
+        for source, expected in cases:
+            with self.subTest(source=source):
+                p = process_text(source)
+                self.assertEqual(p.raw, source)
+                self.assertEqual(p.normalized, expected)
+
+    def test_opt_in_slot_correction_validates_indian_format_and_position(self):
         cases = (
             ("MH12AB1234", "MH12AB1234"),
             ("MH12A81234", "MH12AB1234"),
             ("KAO3NU7762", "KA03NU7762"),
             ("MHOZFJ9790", "MH02FJ9790"),
-            ("HHOZFJ9790", "HH02FJ9790"),
             ("NOKA03NU7762", "KA03NU7762"),
             ("NO KA03NU7762", "KA03NU7762"),
+            # Invalid state code 'HH' must not be blindly rewritten
+            ("HHOZFJ9790", "HHOZFJ9790"),
+            # Non-plate 10-char word must not be rewritten
+            ("BENGALURUS", "BENGALURUS"),
         )
         for source, expected in cases:
             with self.subTest(source=source):
-                self.assertEqual(normalize_text(source), expected)
+                p = process_text(source, allow_slot_correction=True)
+                self.assertEqual(p.raw, source)
+                self.assertEqual(p.normalized, expected)
 
 
 if __name__ == "__main__":

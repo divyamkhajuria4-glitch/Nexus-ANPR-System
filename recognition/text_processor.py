@@ -1,8 +1,9 @@
-"""Conservative OCR text handling.
+"""OCR text normalization and Indian registration pattern checks.
 
-Rules: upper-case, drop whitespace/punctuation, keep letters and digits exactly as
-read. There is NO character substitution (O/0, B/8, I/1 ... stay as the OCR emitted
-them) and nothing is ever invented or completed.
+By default, normalization only upper-cases text and strips whitespace/punctuation
+so raw OCR characters (including O/0, I/1, B/8) are preserved without blind
+substitution. Optional format- and position-validated slot normalization can be
+enabled explicitly via ``OCRConfig.enable_slot_normalization``.
 """
 from __future__ import annotations
 
@@ -22,8 +23,17 @@ _INDIAN_STATE_CODES = frozenset({
 })
 # Bharat (BH) series: YY BH NNNN X(X), e.g. 22BH1234AA.
 _INDIAN_BH = re.compile(r"^\d{2}BH\d{4}[A-Z]{1,2}$")
-# Substring match for Indian plates, to find text embedded in OCR noise.
-_INDIAN_SUBSTRING = re.compile(r"[A-Z]{2}\d{1,2}[A-Z]{0,3}\d{1,4}")
+# Valid Indian plate candidate pattern for safe extraction from prefix/suffix OCR noise.
+_INDIAN_CANDIDATE = re.compile(r"(?:\d{2}BH\d{4}[A-Z]{1,2}|[A-Z]{2}\d{1,2}[A-Z]{0,3}\d{4}|DL\d[A-Z]{1,3}\d{4})(?!\d)")
+
+_DIGIT_FOR_LETTER = {
+    "O": "0", "I": "1", "L": "1", "Q": "0", "Z": "2",
+    "S": "5", "G": "6", "B": "8", "A": "4", "D": "0", "T": "7",
+}
+_LETTER_FOR_DIGIT = {
+    "0": "O", "1": "I", "2": "Z", "5": "S",
+    "6": "G", "8": "B", "4": "A", "7": "T",
+}
 
 
 @dataclass(frozen=True)
@@ -43,35 +53,51 @@ class ProcessedText:
     indian_format: bool
 
 
-def normalize_text(raw: str) -> str:
-    """Upper-case and remove separators, correcting OCR confusion by plate slot."""
-    text = "".join(ch for ch in (raw or "").upper() if ch.isalnum())
+def _extract_unique_indian_plate(text: str) -> str:
+    """Extract a single unambiguous Indian plate substring when surrounded by noise.
 
-    # Remove OCR noise around a valid plate, e.g. "NO KA03NU7762" -> "KA03NU7762".
-    if len(text) > 10:
-        match = _INDIAN_SUBSTRING.search(text)
-        if match and len(match.group(0)) == 10:
-            text = match.group(0)
+    If zero or multiple distinct valid Indian plate candidates are found, return
+    ``text`` unchanged rather than guessing between competing plates.
+    """
+    if is_indian_format(text):
+        return text
+    valid = []
+    seen = set()
+    for match in _INDIAN_CANDIDATE.finditer(text):
+        cand = match.group(0)
+        if is_indian_format(cand) and cand not in seen:
+            seen.add(cand)
+            valid.append(cand)
+    if len(valid) == 1:
+        return valid[0]
+    return text
 
-    # Standard Indian plate layout: AA DD LL DDDD.
-    if len(text) == 10:
+
+def normalize_text(raw: str, *, allow_slot_correction: bool = False) -> str:
+    """Upper-case, strip separators, and extract unambiguous Indian plate text.
+
+    When ``allow_slot_correction`` is False (default), characters are never
+    substituted (e.g. O/0, I/1, S/3 remain as emitted by OCR), while leading/
+    trailing OCR noise around a single valid Indian plate (e.g. ``NO KA03NU7762``)
+    is safely removed. When True, position-specific corrections are only kept if
+    the resulting 10-character string passes ``is_indian_format`` validation.
+    """
+    text = _extract_unique_indian_plate("".join(ch for ch in (raw or "").upper() if ch.isalnum()))
+    if not allow_slot_correction:
+        return text
+
+    # Standard 10-char Indian plate layout: AA DD LL DDDD.
+    if len(text) == 10 and not is_indian_format(text):
         chars = list(text)
-        digit_for_letter = {
-            "O": "0", "I": "1", "L": "1", "Q": "0", "Z": "2",
-            "S": "5", "G": "6", "B": "8", "A": "4", "D": "0", "T": "7"
-        }
-        letter_for_digit = {
-            "0": "O", "1": "I", "2": "Z", "5": "S",
-            "6": "G", "8": "B", "4": "A", "7": "T"
-        }
-
         for index in (0, 1, 4, 5):
-            if chars[index] in letter_for_digit:
-                chars[index] = letter_for_digit[chars[index]]
+            if chars[index] in _LETTER_FOR_DIGIT:
+                chars[index] = _LETTER_FOR_DIGIT[chars[index]]
         for index in (2, 3, 6, 7, 8, 9):
-            if chars[index] in digit_for_letter:
-                chars[index] = digit_for_letter[chars[index]]
-        return "".join(chars)
+            if chars[index] in _DIGIT_FOR_LETTER:
+                chars[index] = _DIGIT_FOR_LETTER[chars[index]]
+        candidate = "".join(chars)
+        if is_indian_format(candidate):
+            return candidate
 
     return text
 
@@ -85,8 +111,8 @@ def is_indian_format(normalized: str) -> bool:
     return standard or bharat
 
 
-def process_text(raw: str) -> ProcessedText:
-    norm = normalize_text(raw)
+def process_text(raw: str, *, allow_slot_correction: bool = False) -> ProcessedText:
+    norm = normalize_text(raw, allow_slot_correction=allow_slot_correction)
     return ProcessedText(raw=raw, normalized=norm, indian_format=is_indian_format(norm))
 
 

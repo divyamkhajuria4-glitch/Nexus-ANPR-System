@@ -87,9 +87,6 @@ def compute_consensus(observations: Sequence[OCRObservation], cfg: ConsensusConf
         entry[0] = max(entry[0], o.ocr_confidence)
         entry[1] = max(entry[1], o.det_confidence)
         entry[2].add(o.engine)
-        entry[0] = max(entry[0], o.ocr_confidence)
-        entry[1] = max(entry[1], o.det_confidence)
-        entry[2].add(o.engine)
 
     grouped: Dict[str, Dict[str, Any]] = {}
     for (frame, text), (ocr_c, det_c, engines) in per_frame.items():
@@ -100,7 +97,7 @@ def compute_consensus(observations: Sequence[OCRObservation], cfg: ConsensusConf
         g["ocr"].append(ocr_c)
 
     grand_total = sum(g["score"] for g in grouped.values()) or 1e-9
-    ranked = sorted(grouped.items(), key=lambda kv: (-kv[1]["score"], -len(kv[1]["frames"]), kv[0]))
+    ranked = sorted(grouped.items(), key=lambda kv: (not is_indian_format(kv[0]), -kv[1]["score"], -len(kv[1]["frames"]), kv[0]))
     candidates = [CandidateSummary(text=t, score=g["score"], support_frames=len(g["frames"]),
                                    share=g["score"] / grand_total,
                                    engines=tuple(sorted(g["engines"])),
@@ -177,7 +174,16 @@ class EvidenceStore:
     def __init__(self, config: Config) -> None:
         self._cfg = config
         self._instances: Dict[PlateKey, PlateInstance] = {}
+        self._merged_keys: Dict[PlateKey, PlateKey] = {}
         self._next_id = 1
+
+    def resolve_key(self, key: PlateKey) -> PlateKey:
+        """Follow any deduplication merges to the surviving primary PlateKey."""
+        seen: Set[PlateKey] = set()
+        while key in self._merged_keys and key not in seen:
+            seen.add(key)
+            key = self._merged_keys[key]
+        return key
 
     @property
     def instances(self) -> List[PlateInstance]:
@@ -232,6 +238,33 @@ class EvidenceStore:
                         inst.crops_by_text[text] = (crop, crop_score, frame_index, timestamp_s)
         inst.consensus = compute_consensus(inst.observations, self._cfg.consensus, final=False)
 
+    def _merge_instances(self, primary: PlateInstance, secondaries: Sequence[PlateInstance]) -> None:
+        seen_obs = {(o.frame_index, o.engine, o.variant, o.normalized_text) for o in primary.observations}
+        for secondary in secondaries:
+            for obs in secondary.observations:
+                key_t = (obs.frame_index, obs.engine, obs.variant, obs.normalized_text)
+                if key_t not in seen_obs:
+                    primary.observations.append(obs)
+                    seen_obs.add(key_t)
+
+            primary.ocr_frames |= secondary.ocr_frames
+            primary.first_frame = min(primary.first_frame, secondary.first_frame)
+            primary.last_frame = max(primary.last_frame, secondary.last_frame)
+            primary.first_ts = min(primary.first_ts, secondary.first_ts)
+            primary.last_ts = max(primary.last_ts, secondary.last_ts)
+            primary.detection_count += secondary.detection_count
+            primary.det_conf_sum += secondary.det_conf_sum
+            primary.det_conf_max = max(primary.det_conf_max, secondary.det_conf_max)
+
+            for t, crop_info in secondary.crops_by_text.items():
+                if t not in primary.crops_by_text or crop_info[1] > primary.crops_by_text[t][1]:
+                    primary.crops_by_text[t] = crop_info
+
+            self._instances.pop(secondary.key, None)
+            self._merged_keys[secondary.key] = primary.key
+
+        primary.consensus = compute_consensus(primary.observations, self._cfg.consensus, final=True)
+
     def deduplicate(self) -> None:
         """Merge fragmented/unassociated tracks of a plate into a confirmed or primary instance."""
         by_text: Dict[str, List[PlateInstance]] = {}
@@ -250,57 +283,9 @@ class EvidenceStore:
             uncertain_insts = [i for i in group if not (i.consensus and i.consensus.status == PlateStatus.CONFIRMED)]
 
             if confirmed_insts and uncertain_insts:
-                primary = confirmed_insts[0]
-                for secondary in uncertain_insts:
-                    seen_obs = {(o.frame_index, o.engine, o.variant, o.normalized_text) for o in primary.observations}
-                    for obs in secondary.observations:
-                        key_t = (obs.frame_index, obs.engine, obs.variant, obs.normalized_text)
-                        if key_t not in seen_obs:
-                            primary.observations.append(obs)
-                            seen_obs.add(key_t)
-
-                    primary.ocr_frames |= secondary.ocr_frames
-                    primary.first_frame = min(primary.first_frame, secondary.first_frame)
-                    primary.last_frame = max(primary.last_frame, secondary.last_frame)
-                    primary.first_ts = min(primary.first_ts, secondary.first_ts)
-                    primary.last_ts = max(primary.last_ts, secondary.last_ts)
-                    primary.detection_count += secondary.detection_count
-                    primary.det_conf_sum += secondary.det_conf_sum
-                    primary.det_conf_max = max(primary.det_conf_max, secondary.det_conf_max)
-
-                    for t, crop_info in secondary.crops_by_text.items():
-                        if t not in primary.crops_by_text or crop_info[1] > primary.crops_by_text[t][1]:
-                            primary.crops_by_text[t] = crop_info
-
-                    self._instances.pop(secondary.key, None)
-
-                primary.consensus = compute_consensus(primary.observations, self._cfg.consensus, final=True)
+                self._merge_instances(confirmed_insts[0], uncertain_insts)
             elif not confirmed_insts and len(uncertain_insts) > 1:
-                primary = uncertain_insts[0]
-                for secondary in uncertain_insts[1:]:
-                    seen_obs = {(o.frame_index, o.engine, o.variant, o.normalized_text) for o in primary.observations}
-                    for obs in secondary.observations:
-                        key_t = (obs.frame_index, obs.engine, obs.variant, obs.normalized_text)
-                        if key_t not in seen_obs:
-                            primary.observations.append(obs)
-                            seen_obs.add(key_t)
-
-                    primary.ocr_frames |= secondary.ocr_frames
-                    primary.first_frame = min(primary.first_frame, secondary.first_frame)
-                    primary.last_frame = max(primary.last_frame, secondary.last_frame)
-                    primary.first_ts = min(primary.first_ts, secondary.first_ts)
-                    primary.last_ts = max(primary.last_ts, secondary.last_ts)
-                    primary.detection_count += secondary.detection_count
-                    primary.det_conf_sum += secondary.det_conf_sum
-                    primary.det_conf_max = max(primary.det_conf_max, secondary.det_conf_max)
-
-                    for t, crop_info in secondary.crops_by_text.items():
-                        if t not in primary.crops_by_text or crop_info[1] > primary.crops_by_text[t][1]:
-                            primary.crops_by_text[t] = crop_info
-
-                    self._instances.pop(secondary.key, None)
-
-                primary.consensus = compute_consensus(primary.observations, self._cfg.consensus, final=True)
+                self._merge_instances(uncertain_insts[0], uncertain_insts[1:])
 
     def finalize_crops(self) -> None:
         """Ensure the best crop matches the winning text, preventing drift to unrelated vehicles."""

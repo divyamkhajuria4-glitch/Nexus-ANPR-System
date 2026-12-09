@@ -105,6 +105,38 @@ class DashboardHelperTests(unittest.TestCase):
             self.assertEqual(matched["manual_status"], "uncertain")
             self.assertEqual(matched["ambiguous_character"], "O/0")
 
+    def test_filter_display_records_shows_only_confirmed_and_uncertain_with_text(self):
+        from dashboard.job_utils import filter_display_records, format_record_display
+        from records import RecognitionRecord
+
+        def make_rec(rid, status, final_text=None, best_guess=None, conf=0.8):
+            return RecognitionRecord(
+                record_id=rid, vehicle_track_id=rid, plate_instance_id=rid,
+                association="vehicle", final_text=final_text, best_guess_text=best_guess,
+                confidence=conf, status=status, uncertainty_reason="",
+                engines_used=["easyocr"], engines_supporting=[], engine_agreement=False,
+                support_frames=1, voting_frames=1, ocr_observation_count=1,
+                eligible_observation_count=1, first_frame=0, last_frame=1,
+                first_timestamp_s=0.0, last_timestamp_s=0.1, best_crop_frame=0,
+                best_crop_timestamp_s=0.0, detection_count=1,
+                detection_confidence_mean=0.9, detection_confidence_max=0.9,
+                format_valid_indian=True, candidates=[], ambiguous_positions=[],
+                observations=[], crop_file=None,
+            )
+
+        recs = [
+            make_rec(1, "confirmed", final_text="KA03NU7762", conf=0.91),
+            make_rec(2, "uncertain", final_text=None, best_guess="KA03NU7762", conf=0.55),
+            make_rec(3, "uncertain", final_text=None, best_guess="", conf=0.0),
+            make_rec(4, "no_reading", final_text=None, best_guess=None, conf=0.0),
+            make_rec(5, "unconfirmed", final_text=None, best_guess="MH12AB1234", conf=0.4),
+            make_rec(6, "confirmed", final_text="", conf=0.8),
+        ]
+        visible = filter_display_records(recs)
+        self.assertEqual([r.record_id for r in visible], [1, 2])
+        self.assertEqual(format_record_display(visible[0]), ("CONFIRMED", "KA03NU7762", "confirmed"))
+        self.assertEqual(format_record_display(visible[1]), ("UNCERTAIN", "UNCERTAIN — KA03NU7762", "uncertain"))
+
 
 if __name__ == "__main__":
     unittest.main()

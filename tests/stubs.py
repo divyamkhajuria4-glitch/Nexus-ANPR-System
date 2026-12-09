@@ -112,9 +112,11 @@ class ScriptedEngine(OCREngine):
     def _load(self) -> None: pass
 
     def _read(self, image_bgr: np.ndarray) -> List[TextFragment]:
-        # Use the crop centre rather than a percentile: lossy video codec
-        # artifacts on text/edges must not select another synthetic vehicle.
-        blue = float(np.mean(image_bgr[:, :, 0]))
+        # Use the crop centre rather than the padded border: lossy video codec
+        # artifacts or padding must not select another synthetic vehicle.
+        ch, cw = image_bgr.shape[:2]
+        blue = float(np.median(image_bgr[ch // 4 : max(ch // 4 + 1, 3 * ch // 4),
+                                         cw // 4 : max(cw // 4 + 1, 3 * cw // 4), 0]))
         tint = min(self._by_tint, key=lambda t: abs(t - blue))
         veh = self._by_tint[tint]
         n = self._counts.get(tint, 0)

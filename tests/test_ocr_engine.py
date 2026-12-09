@@ -34,20 +34,22 @@ class RunnerTests(unittest.TestCase):
     def test_observation_preserves_engine_variant_frame_and_raw(self):
         r = OCRRunner([FakeEngine("easyocr", text="mh 12 ab 1234")], Config())
         obs = r.read_plate(CROP, 42, 1.68, 0.77)
-        self.assertEqual({o.variant for o in obs}, {"best_clear_frame"})
+        self.assertEqual({o.variant for o in obs}, {"original", "color", "clahe", "bilateral"})
         o = obs[0]
         self.assertEqual((o.frame_index, o.engine, o.det_confidence), (42, "easyocr", 0.77))
         self.assertEqual((o.raw_text, o.normalized_text, o.ocr_confidence), ("mh 12 ab 1234", "MH12AB1234", 0.9))
         self.assertAlmostEqual(o.timestamp_s, 1.68)
 
-    def test_reads_only_one_clear_frame_variant(self):
-        strong = FakeEngine("easyocr", conf=0.95)
-        weak = FakeEngine("easyocr", conf=0.2)
+    def test_fallback_variants_run_only_when_primary_is_weak_or_invalid(self):
+        strong = FakeEngine("easyocr", text="MH12AB1234", conf=0.95)
+        weak = FakeEngine("easyocr", text="MH12AB1234", conf=0.2)
+        non_indian = FakeEngine("easyocr", text="ABC1234", conf=0.95)
         strong_obs = OCRRunner([strong], Config()).read_plate(CROP, 0, 0, 0.9)
         weak_obs = OCRRunner([weak], Config()).read_plate(CROP, 0, 0, 0.9)
-        self.assertEqual(len(strong_obs), 1)
-        self.assertEqual(len(weak_obs), 1)
-        self.assertEqual({o.variant for o in strong_obs}, {"best_clear_frame"})
+        non_indian_obs = OCRRunner([non_indian], Config()).read_plate(CROP, 0, 0, 0.9)
+        self.assertEqual({o.variant for o in strong_obs}, {"original", "color", "clahe", "bilateral"})
+        self.assertIn("otsu", {o.variant for o in weak_obs})
+        self.assertIn("otsu", {o.variant for o in non_indian_obs})
 
     def test_engine_failures_are_independent(self):
         good, bad = FakeEngine("easyocr"), FakeEngine("paddleocr", fail=True)
@@ -116,6 +118,31 @@ class EngineAvailabilityTests(unittest.TestCase):
         with mock.patch.dict(sys.modules, {"easyocr": fake}):
             EasyOCREngine(Config()).ensure_loaded()
         self.assertIs(captured["download_enabled"], False)
+
+
+class RawOCRPreservationTests(unittest.TestCase):
+    def test_raw_text_never_overwritten_and_slot_correction_opt_in(self):
+        from recognition.ocr_engine import OCREngine, OCRRunner
+
+        class FixedEngine(OCREngine):
+            name = "fixed"
+            def _load(self): pass
+            def _read(self, image_bgr): return []
+            def read(self, image): return ("ka-o3 nu 7762", 0.91)
+
+        img = np.zeros((30, 100, 3), dtype=np.uint8)
+        cfg_default = Config()
+        obs_default = OCRRunner([FixedEngine()], cfg_default).read_plate(img, 1, 0.04, 0.95)
+        self.assertGreaterEqual(len(obs_default), 1)
+        self.assertTrue(all(o.raw_text == "ka-o3 nu 7762" for o in obs_default))
+        self.assertTrue(all(o.normalized_text == "KAO3NU7762" for o in obs_default))
+
+        cfg_opt_in = Config()
+        cfg_opt_in.ocr.enable_slot_normalization = True
+        obs_opt_in = OCRRunner([FixedEngine()], cfg_opt_in).read_plate(img, 1, 0.04, 0.95)
+        self.assertGreaterEqual(len(obs_opt_in), 1)
+        self.assertTrue(all(o.raw_text == "ka-o3 nu 7762" for o in obs_opt_in))
+        self.assertTrue(all(o.normalized_text == "KA03NU7762" for o in obs_opt_in))
 
 
 if __name__ == "__main__":

@@ -14,8 +14,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import streamlit as st
 
 from config import PROJECT_ROOT, Config
-from dashboard.job_utils import (effective_frame_total, list_saved_runs, load_saved_run,
-                                 matching_manual_review, render_data_table, render_timeline_chart)
+from dashboard.job_utils import (effective_frame_total, ensure_browser_preview_video,
+                                 filter_display_records, format_record_display, list_saved_runs,
+                                 load_saved_run, matching_manual_review, render_data_table,
+                                 render_timeline_chart)
 from models.model_manager import ModelError
 from pipeline.anpr_pipeline import ANPRPipeline, PipelineError
 from recognition.ocr_engine import OCRUnavailableError
@@ -240,9 +242,11 @@ if result is not None and section in ("Overview", "Process video", "Plate result
                                    result.video_path.name, "video/mp4")
             st.caption("Browser playback is unavailable because a validated H.264 export was not produced.")
         elif result.video_path and result.video_path.is_file():
-            video_bytes = result.video_path.read_bytes()
-            st.video(video_bytes)
-            st.download_button("Download annotated video", video_bytes, result.video_path.name, "video/mp4")
+            preview_path = ensure_browser_preview_video(result.video_path)
+            st.video(preview_path.read_bytes())
+            if preview_path != result.video_path:
+                st.caption("Showing 720p browser preview (full-resolution video exceeds Streamlit's 64 MB player limit).")
+            st.download_button("Download annotated video", result.video_path.read_bytes(), result.video_path.name, "video/mp4")
         else:
             st.info("Annotated video output is disabled or unavailable for this run.")
     with right:
@@ -253,25 +257,19 @@ if result is not None and section in ("Overview", "Process video", "Plate result
         st.caption("Every plate instance remains a separate result, including identical confirmed text.")
 
     st.markdown('<div class="section"><h3>Final number plate readings</h3></div>', unsafe_allow_html=True)
-    confirmed_texts = {r.final_text for r in result.records if r.status == PlateStatus.CONFIRMED.value and r.final_text}
-    seen_confirmed_texts = set()
-    for record in result.records:
-        if record.status == PlateStatus.NO_READING.value:
-            continue
-        if record.status != PlateStatus.CONFIRMED.value and record.best_guess_text in confirmed_texts:
-            continue
-        if record.status == PlateStatus.CONFIRMED.value and record.final_text:
-            if record.final_text in seen_confirmed_texts:
-                continue
-            seen_confirmed_texts.add(record.final_text)
+    display_records = filter_display_records(result.records)
+    if not display_records:
+        st.info("No CONFIRMED or UNCERTAIN plate readings with recognized text.")
+    for record in display_records:
         crop_path = result.run_dir / record.crop_file if record.crop_file else None
         manual_review = manual_reviews.get(record.plate_instance_id)
         manually_uncertain = bool(manual_review and manual_review.get("manual_status") == "uncertain")
-        status = "MANUAL REVIEW UNCERTAIN" if manually_uncertain else record.status.upper()
-        shown = ("MANUAL REVIEW: UNCERTAIN" if manually_uncertain else
-                 record.final_text or (f"UNCERTAIN — {record.best_guess_text}"
-                                       if record.best_guess_text else "UNCERTAIN"))
-        css = "uncertain" if manually_uncertain or record.status != PlateStatus.CONFIRMED.value else "confirmed"
+        if manually_uncertain:
+            status = "MANUAL REVIEW UNCERTAIN"
+            shown = "MANUAL REVIEW: UNCERTAIN"
+            css = "uncertain"
+        else:
+            status, shown, css = format_record_display(record)
         with st.container(border=True):
             a, b = st.columns([3, 1])
             a.markdown(f"**Instance {record.plate_instance_id:04d}** · Vehicle track {record.vehicle_track_id if record.vehicle_track_id is not None else 'unassociated'}")
@@ -283,7 +281,7 @@ if result is not None and section in ("Overview", "Process video", "Plate result
                 if manual_review.get("disagreement_positions_1based"):
                     st.caption("Crop disagreement positions (1-based): " + ", ".join(map(str, manual_review["disagreement_positions_1based"])))
                 st.caption("Pipeline support frames: " + ", ".join(map(str, manual_review.get("supporting_pipeline_frames_for_KA03NU7762", []))))
-            st.caption(f"Plate detection confidence max {record.detection_confidence_max:.3f} · agreeing frames {record.support_frames} · first seen {record.first_timestamp_s:.2f}s")
+            st.caption(f"Confidence {record.confidence:.3f} · Plate detection max {record.detection_confidence_max:.3f} · agreeing frames {record.support_frames} · first seen {record.first_timestamp_s:.2f}s")
             if crop_path and crop_path.is_file():
                 st.image(str(crop_path), caption=f"Original plate crop · frame {record.best_crop_frame}", width=420)
 

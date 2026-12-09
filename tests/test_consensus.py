@@ -132,6 +132,39 @@ class StoreLifecycleTests(unittest.TestCase):
         self.assertEqual(rec.observations[0]["raw_text"], "MH 12 AB 1234")
         self.assertTrue(rec.format_valid_indian)
 
+    def test_deduplicate_merges_unassociated_into_confirmed_track(self):
+        store = EvidenceStore(Config())
+        v_inst = store.observe_detection(("vehicle", 1), 1, 0, 0.0, 0.9, None, 0.0)
+        for f in range(3):
+            store.add_observations(v_inst, f, [ob(f, "KA03NU7762")])
+        o_inst = store.observe_detection(("orphan", 9), None, 5, 0.2, 0.85, None, 0.0)
+        store.add_observations(o_inst, 5, [ob(5, "KA03NU7762")])
+        store.finalize()
+        self.assertEqual(len(store.instances), 1)
+        self.assertEqual(store.instances[0].consensus.status, PlateStatus.CONFIRMED)
+        self.assertEqual(store.instances[0].consensus.text, "KA03NU7762")
+        self.assertEqual(store.resolve_key(("orphan", 9)), ("vehicle", 1))
+
+    def test_multiframe_consensus_over_eight_frames_with_noise(self):
+        obs = [ob(f, "KA03NU7762", conf=0.88) for f in range(6)]
+        obs += [ob(6, "KA03NU776", conf=0.85), ob(7, "KA03NU7762", conf=0.90)]
+        res = compute_consensus(obs, CFG, final=True)
+        self.assertEqual(res.status, PlateStatus.CONFIRMED)
+        self.assertEqual(res.text, "KA03NU7762")
+        self.assertEqual(res.support_frames, 7)
+        self.assertEqual(res.voting_frames, 8)
+
+    def test_finalize_crops_locks_to_winning_text(self):
+        import numpy as np
+        store = EvidenceStore(Config())
+        wrong_crop = np.full((20, 60, 3), 10, dtype=np.uint8)
+        right_crop = np.full((20, 60, 3), 200, dtype=np.uint8)
+        inst = store.observe_detection(("vehicle", 2), 2, 0, 0.0, 0.9, wrong_crop, 999.0)
+        for f in range(3):
+            store.add_observations(inst, f, [ob(f, "KA07C1106")], crop=right_crop, crop_score=50.0, timestamp_s=f / 25)
+        store.finalize()
+        self.assertIs(inst.best_crop, right_crop)
+
 
 if __name__ == "__main__":
     unittest.main()

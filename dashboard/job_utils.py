@@ -152,3 +152,53 @@ def load_saved_run(run_dir: Path):
         cancelled=bool(stats.cancelled),
         timeline=payload.get("timeline", []),
     )
+
+
+def filter_display_records(records):
+    """Return only CONFIRMED and UNCERTAIN records that have recognized plate text."""
+    visible = []
+    for record in records:
+        if record.status == "confirmed":
+            if (record.final_text or "").strip():
+                visible.append(record)
+        elif record.status == "uncertain":
+            if (record.final_text or record.best_guess_text or "").strip():
+                visible.append(record)
+    return visible
+
+
+def format_record_display(record):
+    """Return (status_label, display_text, css_class) preserving backend status and best_guess."""
+    if record.status == "confirmed":
+        return "CONFIRMED", (record.final_text or "").strip(), "confirmed"
+    guess = (record.final_text or record.best_guess_text or "").strip()
+    return "UNCERTAIN", f"UNCERTAIN — {guess}", "uncertain"
+
+
+def ensure_browser_preview_video(video_path: Path, max_bytes: int = 60 * 1024 * 1024) -> Path:
+    """Return a <=60 MB H.264 preview MP4 so Streamlit's 64 MB media server can play 4K runs."""
+    if not video_path.is_file() or video_path.stat().st_size <= max_bytes:
+        return video_path
+    preview = video_path.with_name("annotated_preview.mp4")
+    if preview.is_file() and preview.stat().st_size > 0:
+        return preview
+    import shutil
+    import subprocess
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return video_path
+    tmp = video_path.with_name("annotated_preview_tmp.mp4")
+    try:
+        proc = subprocess.run(
+            [ffmpeg, "-y", "-i", str(video_path), "-vf", "scale=1280:-2",
+             "-c:v", "libx264", "-preset", "veryfast", "-crf", "28",
+             "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-an", str(tmp)],
+            capture_output=True, text=True, timeout=180,
+        )
+        if proc.returncode == 0 and tmp.is_file() and tmp.stat().st_size > 0:
+            tmp.replace(preview)
+            return preview
+    except Exception:
+        pass
+    tmp.unlink(missing_ok=True)
+    return video_path

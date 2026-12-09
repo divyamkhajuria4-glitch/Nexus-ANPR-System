@@ -313,7 +313,7 @@ class ANPRPipeline:
                     ok, frame = render_cap.read()
                     if not ok or frame is None:
                         raise VideoError("Could not reread all frames for final video annotation")
-                    plates = [(bbox, confirmed.get(key))
+                    plates = [(bbox, confirmed.get(store.resolve_key(key)))
                               for bbox, key in frame_state.plates]
                     annotated = draw_frame(frame, frame_state.vehicles, plates, [])
                     if out_size != (info.width, info.height):

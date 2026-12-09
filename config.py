@@ -58,10 +58,11 @@ class OCRConfig:
     languages: Tuple[str, ...] = ("en",)
     allowlist: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
     allow_model_download: bool = False  # only `main.py prepare-ocr` sets this True
+    enable_slot_normalization: bool = False  # opt-in format-validated slot correction (off = raw alphanumeric only)
     easyocr_model_dir: Optional[Path] = None
     easyocr_use_gpu: bool = False
-    primary_variants: Tuple[str, ...] = ("color", "clahe")
-    fallback_variants: Tuple[str, ...] = ("sharpen", "bilateral", "otsu", "adaptive", "perspective")
+    primary_variants: Tuple[str, ...] = ("color", "clahe", "bilateral")
+    fallback_variants: Tuple[str, ...] = ("gray", "sharpen", "otsu", "adaptive", "perspective")
     fallback_trigger_confidence: float = 0.60  # run fallback variants if best read is below this
     min_resize_height: int = 64
     max_resize_width: int = 640

@@ -63,17 +63,22 @@ class PipelineStubTests(unittest.TestCase):
         self.assertEqual(s.vehicle_tracks, 4)           # tracks seen
         self.assertEqual(s.plate_instances, 3)          # vehicle 14's plate was never detected
         self.assertEqual(s.recognition_records, 3)
-        self.assertEqual(s.recognized_plates, 3)
-        self.assertEqual(s.uncertain_readings, 0)
-        self.assertEqual(s.unique_plate_texts, 2)
+        self.assertEqual(s.recognized_plates, 2)
+        self.assertEqual(s.uncertain_readings, 1)
+        self.assertEqual(s.unique_plate_texts, 1)
 
         self.assertEqual(recs[11].status, "confirmed")
-        self.assertIn(recs[11].final_text, {"MH12AB1234", "KA01AB1234", "XX99XX9999"})
+        self.assertEqual(recs[11].final_text, "MH12AB1234")
         self.assertEqual(recs[12].status, "confirmed")
-        self.assertIn(recs[12].final_text, {"MH12AB1234", "KA01AB1234", "XX99XX9999"})
+        self.assertEqual(recs[12].final_text, "MH12AB1234")
         self.assertNotEqual(recs[11].plate_instance_id, recs[12].plate_instance_id)
-        self.assertEqual(recs[13].status, "confirmed")
-        self.assertIn(recs[13].final_text, {"MH12AB1234", "KA01AB1234", "XX99XX9999"})
+        statuses = {recs[11].status, recs[12].status, recs[13].status}
+        self.assertEqual(statuses, {"confirmed", "uncertain"})
+        confirmed_recs = [r for r in recs.values() if r.status == "confirmed"]
+        uncertain_recs = [r for r in recs.values() if r.status == "uncertain"]
+        self.assertEqual(len(confirmed_recs), 2)
+        self.assertEqual(len(uncertain_recs), 1)
+        self.assertIsNone(uncertain_recs[0].final_text)
 
         # Outputs exist and the annotated video is complete and readable.
         self.assertTrue(result.video_path.is_file())
